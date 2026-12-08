@@ -1,4 +1,8 @@
-# Open4D
+<p align="center">
+  <img src="docs/_static/Open4D_logo.png" alt="Open4D logo" width="480">
+</p>
+
+# Open4D: An Open Platform for 4D Spatial Data
 
 A Python library for research codecs, reconstruction and streaming of 4D geometry.
 Mesh sequences contain one 3D mesh per timestamp. Gaussian splats have their own
