@@ -361,7 +361,7 @@ def test_json_rejects_overflow_and_ambiguous_values(data):
         _o4d_format._json(data)
 
 
-@pytest.mark.parametrize('codec', ['vdmc', 'faster_vdmc'])
+@pytest.mark.parametrize('codec', [None, 'vdmc', 'faster_vdmc'])
 def test_vdmc_adapter_carries_actual_backend_bytes_and_restores_timing(tmp_path, monkeypatch, codec, registered_research_codecs):
     from open4d.codecs import vdmc as _o4d
     frames = [open4d.Frame(i + 7, t, open4d.TriangleMesh(
@@ -387,10 +387,11 @@ def test_vdmc_adapter_carries_actual_backend_bytes_and_restores_timing(tmp_path,
                 write_obj(Path(options['decMesh'] % i), mesh.positions, mesh.triangles)
 
     monkeypatch.setattr(_o4d, '_run', run)
-    artifact = open4d.encode(sequence, tmp_path / 'take.o4d', codec=codec,
+    selection = {} if codec is None else {'codec': codec}
+    artifact = open4d.encode(sequence, tmp_path / 'take.o4d', **selection,
                              encoder=sys.executable, decoder_config=config)
     info = inspect_o4d(artifact)
-    assert info['codec'] == codec
+    assert info['codec'] == (codec or 'vdmc')
     assert [record['name'] for record in info['files']] == ['sequence.vmesh', 'decoder.cfg']
     extracted = unpack_o4d(artifact, tmp_path / 'native')
     assert (extracted / 'sequence.vmesh').read_bytes() == native_bytes

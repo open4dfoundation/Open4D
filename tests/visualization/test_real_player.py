@@ -39,6 +39,40 @@ def test_two_sequential_viewers_use_valid_opengl_programs():
     assert not failures
 
 
+@pytest.mark.parametrize("focus", ["mesh", "button", "slider"])
+def test_playback_shortcuts_work_with_child_focus(focus):
+    if os.environ.get("OPEN4D_TEST_GUI") != "1":
+        pytest.skip("set OPEN4D_TEST_GUI=1 in a desktop session")
+    from PyQt6 import QtCore, QtOpenGLWidgets, QtTest, QtWidgets
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    results = []
+
+    def press_keys():
+        window = next(w for w in app.topLevelWidgets() if w.windowTitle() == "Keyboard test")
+        try:
+            button = window.findChild(QtWidgets.QPushButton)
+            widget = {
+                "mesh": window.findChild(QtOpenGLWidgets.QOpenGLWidget),
+                "button": button,
+                "slider": window.findChild(QtWidgets.QSlider),
+            }[focus]
+            app.setActiveWindow(window)
+            widget.setFocus()
+            results.append(app.focusWidget() is widget)
+            for _ in range(2):
+                QtTest.QTest.keyClick(widget, QtCore.Qt.Key.Key_Space)
+                results.append(button.text())
+            QtTest.QTest.keyClick(widget, QtCore.Qt.Key.Key_Q)
+            results.append(window.isVisible())
+        finally:
+            window.close()
+
+    QtCore.QTimer.singleShot(300, press_keys)
+    visualize(mesh_sequence(frames=3), title="Keyboard test", width=320, height=240)
+    assert results == [True, "Play", "Pause", False]
+
+
 def test_synthetic_sequence_renders_a_gif(tmp_path):
     if os.environ.get("OPEN4D_TEST_RENDER") != "1":
         pytest.skip("set OPEN4D_TEST_RENDER=1 with a desktop or Xvfb display")

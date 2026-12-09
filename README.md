@@ -4,56 +4,65 @@
 
 # Open4D: An Open Platform for 4D Spatial Data
 
-A Python library for research codecs, reconstruction and streaming of 4D geometry.
-Mesh sequences contain one 3D mesh per timestamp. Gaussian splats have their own
-representation and research backends.
+<h4>
+    <a href="https://open4dfoundation.github.io/">Homepage</a> |
+    <a href="#installation">Installation</a> |
+    <a href="#installation">Quick Start</a> |
+</h4>
 
-## Install
+Open4D is an open, research-driven platform for the representation, compression, processing, streaming, 
+and rendering of 4D spatial data. It supports diverse 3D/4D representations, including point clouds,
+meshes, neural radiance fields (NeRFs), and Gaussian Splatting, and is designed to empower applications in XR, 
+robotics, teleoperation, digital twins, and autonomous systems.
 
-The PyPI release is being prepared. Until the
-[release ledger](https://github.com/open4dfoundation/Open4D/blob/main/.github/THIRD_PARTY.md)
-is cleared, install a source checkout with `python -m pip install -e .`.
-After publication:
+**Core features of Open4D:**
+
+- 4D Codecs (Mesh, Point Cloud, Gaussian Splatting)
+- 4D spatial data visualization
+- 4D Scene Reconstruction
+- Mobile volumetric video streaming
+- Unity VR playback system
+
+## News
+
+## Installation
+
+### Install from source
+
+Open4D supports Python 3.10–3.13.
 
 ```bash
-python -m pip install open4d
+# Clone Open4D
+git clone https://github.com/open4dfoundation/Open4D.git
+cd Open4D
+conda create -n open4d python=3.12 pip
+conda activate open4d
+python -m pip install .
 ```
-
-The MIT core needs NumPy and supports Python 3.10 through 3.13. Install only
-the extras you use:
 
 ```bash
-python -m pip install 'open4d[player]'    # interactive mesh viewer and GIF export
-python -m pip install 'open4d[usd]'       # OpenUSD (.usdc) files
-python -m pip install 'open4d[metrics]'   # compare_sequences
-python -m pip install 'open4d[open3d]'    # RGB-D reconstruction (Open3D 0.19.x, Python 3.12 or older)
-python -m pip install 'open4d[gaussians]' # read Gaussian PLY files
+# Installing features
+python -m pip install '.[player]'    # Interactive mesh viewer and GIF export
+python -m pip install '.[usd]'       # Read and write OpenUSD sequences
+python -m pip install '.[metrics]'   # Compare geometry across sequences
+python -m pip install '.[open3d]'    # RGB-D reconstruction (Python 3.10–3.13, Open3D 0.19.x)
+python -m pip install '.[gaussians]' # Read Gaussian splats from PLY files
 ```
 
-For development, install a checkout with `python -m pip install -e '.[dev]'`.
+## Quick Start
 
-Research adapters are separate installable packages. Their source backends,
-native programs and model weights are not bundled in either package. From a
-checkout, install only the adapter you need, for example
-`python -m pip install ./open4d/codecs/_adapters/vdmc`; `./open4d/codecs/_adapters/research` installs all adapter
-registrations. These packages are not yet published to PyPI. Each backend,
-dataset and checkpoint keeps its own license; a plugin does not clear a missing
-license or permit redistribution. Hardware, environments
-and per-module requirements are in the [installation guide](https://open4dfoundation.github.io/wiki/requirements/).
-The [wiki](https://open4dfoundation.github.io/wiki/) on the project website has codec setup guides, the Python guide
-and [seven runnable tutorials](https://open4dfoundation.github.io/wiki/tutorials/). Its sources, examples and
-notebooks live in the
-[website repository](https://github.com/open4dfoundation/open4dfoundation.github.io);
-project policies and the license ledger stay in `.github/`.
+With the `player` extra installed, run these commands in your terminal to generate and play a mesh wave:
 
-RGB-D reconstruction requires Open3D 0.19.x. The legacy TSDF integrator in
-Open3D 0.20 rescales already-metric float depth and can return empty meshes;
-the extra selects the supported version and reconstruction rejects an
-incompatible manually installed runtime before processing frames.
+```bash
+open4d demo open4d-demo --frames 30
+open4d view open4d-demo
+```
 
-## Try a sequence
+The first command creates the `open4d-demo` folder. Run it once. To replay
+the sequence, run the second command. In the viewer, drag to rotate,
+press **Space** to pause or resume, and press **Q** to close the window.
 
-No dataset is needed for this example:
+To generate and view the same wave in a Python:
 
 ```python
 import open4d
@@ -63,42 +72,54 @@ sequence = mesh_sequence(frames=30)
 open4d.visualize(sequence)
 ```
 
-For your own OBJ or PLY frames, replace the second line with:
+If you want to play other mesh sequences, replace the `mesh_sequence(...)` call with:
 
 ```python
 sequence = open4d.load("my_frames", fps=30)
 ```
 
-Frames are sorted by filename. Use zero-padded names such as `frame_0001.obj`.
-Each frame has `frame_index`, `timestamp` in seconds, and `geometry`.
-Mesh geometry contains `positions`, `triangles`, and optional colors, normals,
-texture coordinates and custom attributes.
 
-## Encode and decode
+## 4D Codec
 
-The installed core can encode and decode without any research runtime:
+`open4d.encode` uses V-DMC by default for mesh sequences. From the Open4D
+checkout, install the adapter:
 
-```python
-encoded = open4d.encode(sequence, "wave.o4d", codec="npz")
-decoded = open4d.decode(encoded)
-open4d.visualize(decoded)
-decoded.close()
+```bash
+python -m pip install ./open4d/codecs/_adapters/vdmc
 ```
 
-`encode` also accepts an input folder. `decode` reads the codec from its
-artifact. Close a decoded mesh sequence when finished, or use `with`:
+### Codec installation
+
+Build the native V-DMC encoder and decoder.
+
+```bash
+open4d backend install vdmc --accept-license
+```
+
+
+### Encode and decode
+
+Run this example in Python to compress a 30-frame mesh wave into `wave.o4d`
+and decode it:
 
 ```python
+import open4d
+from open4d.demo import mesh_sequence
+
+sequence = mesh_sequence(frames=30)
+open4d.encode(sequence, "wave.o4d", codec="vdmc")
+
 with open4d.decode("wave.o4d") as decoded:
-    print(len(decoded), "frames")
+    print(len(decoded), "frames")  # 30 frames
 ```
 
-`npz` losslessly preserves mesh, point-cloud and GaussianCloud frame arrays.
-Research plugins declare their own supported input representation; they do not
-automatically convert every representation into every codec. Use
-`open4d.available_codecs()` and `open4d.available_methods()` to inspect the core
-and installed extensions. Plugin discovery reads package entry points and loads
-a backend only when selected.
+To encode your own sequence (`.obj` or `.ply`), pass its folder path as the first
+argument to `open4d.encode`. To play the decoded sequence:
+
+```bash
+open4d view wave.o4d
+```
+
 
 ## Data and live visualization
 
@@ -202,15 +223,6 @@ fork. Encoder and decoder configurations can be supplied with
 `encoder_config=` and `decoder_config=`. TVMC and TSMC accept `backend=` for
 the method's source directory and `python=` for its environment. Codec options
 are ordinary keyword arguments to `encode` or `decode`.
-
-Backend installation is separate from adapter installation:
-
-```bash
-open4d backend list
-open4d backend plan vdmc
-open4d backend install vdmc --jobs 4 --accept-license
-open4d backend doctor vdmc
-```
 
 Draco has Linux and macOS build recipes. V-DMC and Faster V-DMC have Linux
 x86-64 recipes, with every source dependency pinned to a full commit. Builds

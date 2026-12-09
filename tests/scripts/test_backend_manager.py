@@ -1,3 +1,4 @@
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -54,6 +55,80 @@ def test_tampered_binary_fails_doctor(tmp_path):
                       "hashes": {str(binary): _recipe.file_digest(binary)}}, tmp_path / "store")
     binary.write_bytes(b"modified runtime")
     assert not _manager.doctor("draco", store=tmp_path / "store")["ok"]
+
+
+def test_install_streams_output_before_command_finishes(tmp_path):
+    marker = tmp_path / "output-seen"
+
+    class Terminal(StringIO):
+        def write(self, text):
+            if "compiling mesh" in text:
+                marker.touch()
+            return super().write(text)
+
+    terminal = Terminal()
+    path = tmp_path / "install.log"
+    script = """
+import os, sys, time
+print("compiling mesh", flush=True)
+while not os.path.exists(sys.argv[1]):
+    time.sleep(0.02)
+print("linking encoder", file=sys.stderr)
+"""
+    with _manager._install_log(path, terminal) as log:
+        _manager._run([sys.executable, "-c", script, marker], log=log, timeout=5)
+    assert terminal.getvalue() == path.read_text() == "compiling mesh\nlinking encoder\n"
+
+
+def test_terminal_bar_handles_split_git_and_cmake_updates():
+    from open4d.codecs._backends._progress import TerminalProgress
+
+    stream = StringIO()
+    bar = TerminalProgress(stream)
+    bar.write("[0/3 steps] Fetching lib\nReceiving obje")
+    bar.write("cts:  50% (1/2)\r[1/3 steps] Running compile\n[ 25%] Building mesh\n")
+    bar.write("[2/3 steps] Verifying build\n[3/3 steps] Registered backend")
+    bar.finish()
+    assert "[##########----------]  50% | Fetching lib" in stream.getvalue()
+    assert "[#####---------------]  25% | CMake target" in stream.getvalue()
+    assert "[####################] 3/3 steps | Registered backend" in stream.getvalue()
+
+
+def test_reinstall_builds_before_replacing_working_backend(tmp_path, monkeypatch):
+    import platform
+
+    recipe = _recipe.load("vdmc")
+    recipe = {k: v for k, v in recipe.items() if not k.startswith("_")}
+    recipe.pop("smoke")
+    recipe["components"] = {"vdmc": "bin"}
+    recipe["profiles"] = {"test": {
+        "platform": {"system": platform.system(), "machine": [platform.machine()]},
+        "unresolved": [],
+        "steps": [{"name": "compile", "argv": [
+            "{python}", "-c", "from pathlib import Path; Path('bin').mkdir()",
+        ]}],
+    }}
+    recipe_path = tmp_path / "recipe.json"
+    recipe_path.write_text(json.dumps(recipe))
+    store = tmp_path / "store"
+    options = dict(recipe_path=recipe_path, store=store, accept_license=True)
+    first = _manager.install("vdmc", **options)
+    old_dir = Path(first["components"]["vdmc"])
+    with monkeypatch.context() as patch:
+        def failed_verification(*args):
+            assert old_dir.is_dir()
+            assert _manager.doctor("vdmc", store=store) == first
+            raise _recipe.RecipeError("failed verification")
+
+        patch.setattr(_manager, "_smoke", failed_verification)
+        with pytest.raises(_recipe.RecipeError, match="failed verification"):
+            _manager.install("vdmc", reinstall=True, **options)
+    assert _manager.install("vdmc", **options) == first
+    second = _manager.install("vdmc", reinstall=True, **options)
+    assert second["ok"] and second["components"] != first["components"]
+    assert not old_dir.exists()
+    assert _manager.install("vdmc", **options) == second
+    assert _manager.install("vdmc", reinstall=True, **options) == first
 
 
 def test_explicit_vdmc_root_takes_precedence_over_registered_tools(tmp_path, monkeypatch):

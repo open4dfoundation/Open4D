@@ -327,6 +327,8 @@ class Scene:
 def play(frames, args) -> None:
     """Open the window and run until it is closed."""
     QtWidgets, QtCore, _gl = _qt()
+    from PyQt6.QtGui import QKeySequence, QShortcut
+
     scene = Scene(frames, args)
     event_loop = QtCore.QEventLoop()
     errors = []
@@ -381,6 +383,12 @@ def play(frames, args) -> None:
             central = QtWidgets.QWidget()
             central.setLayout(layout)
             self.setCentralWidget(central)
+
+            # The focused OpenGL widget can consume key events before the window sees them.
+            for key, action in (("Space", self.toggle), ("Q", self.close)):
+                shortcut = QShortcut(QKeySequence(key), self)
+                shortcut.setAutoRepeat(False)
+                shortcut.activated.connect(action)
 
             self.timer = QtCore.QTimer(self)
             self.timer.timeout.connect(self.advance)
@@ -439,9 +447,7 @@ def play(frames, args) -> None:
 
         def keyPressEvent(self, event) -> None:
             key = event.key()
-            if key == QtCore.Qt.Key.Key_Space:
-                self.toggle()
-            elif key == QtCore.Qt.Key.Key_Right:
+            if key == QtCore.Qt.Key.Key_Right:
                 self.scrub((scene.index + 1) % len(frames))
             elif key == QtCore.Qt.Key.Key_Left:
                 self.scrub((scene.index - 1) % len(frames))
@@ -449,7 +455,7 @@ def play(frames, args) -> None:
                 self.playing = True
                 self.play_button.setText("Pause")
                 self.refresh(0)
-            elif key in (QtCore.Qt.Key.Key_Q, QtCore.Qt.Key.Key_Escape):
+            elif key == QtCore.Qt.Key.Key_Escape:
                 self.close()
             else:
                 super().keyPressEvent(event)

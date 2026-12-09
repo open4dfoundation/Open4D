@@ -200,12 +200,12 @@ def encode_sequence(
     sequence: Sequence | Iterable[GaussianSplats] | str | os.PathLike[str],
     destination: str | Path,
     *,
-    codec: str | Codec,
+    codec: str | Codec = "vdmc",
     input_format: str | None = None,
     fps: float | None = None,
     **options,
 ) -> Path:
-    """Encode mesh/Gaussian data, or carry native temporal neural outputs."""
+    """Encode a mesh with V-DMC by default, or select a codec for another representation."""
     if "overwrite" in options and not isinstance(options["overwrite"], bool):
         raise TypeError("overwrite must be bool")
     path = require_o4d_destination(destination)

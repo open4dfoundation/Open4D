@@ -1,6 +1,7 @@
 """Staged backend installation with immutable source revisions and output hashes."""
 
 from contextlib import contextmanager
+import codecs
 import datetime as dt
 import json
 import os
@@ -10,9 +11,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from . import _recipe as recipes, _registry as registry
+from ._progress import TerminalProgress
 
 
 @contextmanager
@@ -32,22 +35,62 @@ def _lock(store):
         path.unlink(missing_ok=True)
 
 
-def _run(argv, *, cwd=None, env=None, log=None, timeout=1800):
-    with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as output:
+@contextmanager
+def _install_log(path, progress):
+    with path.open("w", encoding="utf-8", buffering=1) as log:
+        if progress is None:
+            yield log
+            return
+
+        # Children write directly to the log. Follow it with a separate file
+        # offset so a silent or long-running build keeps its normal timeout.
+        done = threading.Event()
+
+        def follow():
+            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            bar = TerminalProgress(progress) if progress.isatty() else None
+            output = bar or progress
+            with path.open("rb") as reader:
+                while True:
+                    finished = done.wait(0.1)
+                    while chunk := reader.read(65536):
+                        output.write(decoder.decode(chunk))
+                        progress.flush()
+                    if finished:
+                        output.write(decoder.decode(b"", final=True))
+                        if bar:
+                            bar.finish()
+                        progress.flush()
+                        return
+
+        follower = threading.Thread(target=follow)
+        follower.start()
         try:
-            subprocess.run([str(x) for x in argv], cwd=cwd, env=env, stdout=output,
-                           stderr=subprocess.STDOUT, check=True, timeout=timeout)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-            output.seek(0)
-            detail = output.read()
-            if log is not None:
-                log.write(detail)
-            raise recipes.RecipeError(f"backend command failed: {argv!r}\n{detail[-8000:]}") from error
-        output.seek(0)
-        text = output.read()
+            yield log
+        finally:
+            log.flush()
+            done.set()
+            follower.join()
+
+
+def _run(argv, *, cwd=None, env=None, log=None, timeout=1800):
+    start = log.tell() if log is not None else 0
+    try:
+        result = subprocess.run([str(x) for x in argv], cwd=cwd, env=env,
+                                stdout=log if log is not None else subprocess.PIPE,
+                                stderr=subprocess.STDOUT, check=True, timeout=timeout)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        detail = error.stdout or b""
         if log is not None:
-            log.write(text)
-        return text.strip()
+            with open(log.name, "rb") as reader:
+                end = reader.seek(0, os.SEEK_END)
+                reader.seek(max(start, end - 8000))
+                detail = reader.read()
+        raise recipes.RecipeError(
+            f"backend command failed: {argv!r}\n{detail[-8000:].decode('utf-8', errors='replace')}"
+        ) from error
+    if log is None:
+        return result.stdout.decode("utf-8", errors="replace").strip()
 
 
 def plan(name, *, profile=None, recipe_path=None):
@@ -177,9 +220,12 @@ def attach(name, root, *, python=None, tools=None, store=None, recipe_path=None)
     return doctor(name, store=store)
 
 
-def install(name, *, profile=None, store=None, jobs=2, accept_license=False, recipe_path=None):
+def install(name, *, profile=None, store=None, jobs=2, accept_license=False, recipe_path=None,
+            progress=None, reinstall=False):
     if type(jobs) is not int or jobs < 1:
         raise ValueError("jobs must be a positive integer")
+    if progress is not None:
+        print(f"Checking build requirements for {name}...", file=progress, flush=True)
     proposal = plan(name, profile=profile, recipe_path=recipe_path)
     if not proposal["installable"]:
         raise recipes.RecipeError(json.dumps(proposal, indent=2))
@@ -188,26 +234,47 @@ def install(name, *, profile=None, store=None, jobs=2, accept_license=False, rec
     recipe = recipes.load(name, recipe_path)
     _, spec = recipes.profile(recipe, proposal["profile"])
     with _lock(store) as root:
-        destination = root / f"{name}-{recipe['recipe_version']}-{recipe['_sha256'][:16]}"
+        primary = root / f"{name}-{recipe['recipe_version']}-{recipe['_sha256'][:16]}"
+        alternate = primary.with_name(primary.name + "-rebuild")
+        destination = primary
         previous = registry.entry(name, store)
-        if previous and previous.get("root") == str(destination):
+        previous_root = None
+        if previous and previous.get("root") in (str(primary), str(alternate)):
+            previous_root = Path(previous["root"])
+        if previous_root and not reinstall:
             report = doctor(name, store=store)
             if not report["ok"]:
                 raise recipes.RecipeError(json.dumps(report))
             return report
+        if previous_root == primary:
+            destination = alternate
         if destination.exists():
             raise recipes.RecipeError(f"unregistered install already exists: {destination}")
         with tempfile.TemporaryDirectory(prefix=f".{name}-", dir=root) as temporary:
             staging = Path(temporary)
             logpath = root / f"{name}-install.log"
             started = time.monotonic()
-            with logpath.open("w", encoding="utf-8") as log:
-                for source in spec.get("sources", []):
+            with _install_log(logpath, progress) as log:
+                print(f"Installing {name}. Build log: {logpath}", file=log)
+                sources = spec.get("sources", [])
+                steps = spec.get("steps", [])
+                total = len(sources) + len(steps) + 1
+                for index, source in enumerate(sources, 1):
+                    print(f"[{index - 1}/{total} steps] Fetching {source['id']}", file=log)
                     target = staging / source["path"]
                     target.mkdir(parents=True)
                     _run(["git", "init", target], log=log)
                     _run(["git", "-C", target, "remote", "add", "origin", source["url"]], log=log)
-                    _run(["git", "-C", target, "fetch", "--depth", "1", "origin", source["commit"]], log=log)
+                    fetch = ["git", "-C", target, "fetch", "--progress", "--depth", "1"]
+                    cached = previous_root / source["path"] if previous_root else None
+                    if cached and (cached / ".git").is_dir():
+                        try:
+                            _run([*fetch, cached, source["commit"]], log=log)
+                        except recipes.RecipeError:
+                            print("Cached fetch failed; retrying from origin", file=log)
+                            _run([*fetch, "origin", source["commit"]], log=log)
+                    else:
+                        _run([*fetch, "origin", source["commit"]], log=log)
                     if source.get("sparse"):
                         _run(["git", "-C", target, "sparse-checkout", "set", *source["sparse"]], log=log)
                     _run(["git", "-C", target, "checkout", "--detach", "FETCH_HEAD"], log=log)
@@ -224,11 +291,13 @@ def install(name, *, profile=None, store=None, jobs=2, accept_license=False, rec
                     _run(["git", "apply", "--check", recipes.DATA / item["file"]], cwd=staging / item["target"], log=log)
                     _run(["git", "apply", recipes.DATA / item["file"]], cwd=staging / item["target"], log=log)
                 # Recipes requiring an environment lock must implement an explicit venv step.
-                for step in spec.get("steps", []):
+                for index, step in enumerate(steps, len(sources)):
+                    print(f"[{index}/{total} steps] Running {step['name']}", file=log)
                     argv = [value.format(**values) for value in step["argv"]]
                     env = {**os.environ, **{k: v.format(**values) for k, v in step.get("env", {}).items()}}
                     _run(argv, cwd=step.get("cwd", "{root}").format(**values), env=env, log=log)
                 hashes = {}
+                print(f"[{total - 1}/{total} steps] Verifying {name} build", file=log)
                 verified = _smoke(recipe, spec, values, staging, log)
                 for item in spec.get("outputs", []):
                     output = staging / item["path"]
@@ -263,4 +332,7 @@ def install(name, *, profile=None, store=None, jobs=2, accept_license=False, rec
                 except BaseException:
                     shutil.rmtree(destination)
                     raise
+                print(f"[{total}/{total} steps] Registered {name} backend", file=log)
+                if previous_root and previous_root.is_dir():
+                    shutil.rmtree(previous_root)
         return doctor(name, store=store)

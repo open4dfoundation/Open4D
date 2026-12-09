@@ -117,8 +117,9 @@ def test_public_array_codecs_roundtrip_without_research_plugins(tmp_path, codec)
             np.testing.assert_array_equal(restored[0].geometry.triangles, original[0].geometry.triangles)
 
 
-def test_encoding_requires_an_explicit_codec(tmp_path):
-    with pytest.raises(TypeError, match="codec"):
+def test_default_encoding_identifies_missing_vdmc_adapter(tmp_path, monkeypatch):
+    from open4d.codecs import CodecError, _api
+
+    monkeypatch.setattr(_api, "entry_points", lambda group: {})
+    with pytest.raises(CodecError, match="vdmc.*separately installed adapter"):
         open4d.encode(sequence(), tmp_path / "take.o4d")
-    with pytest.raises(ValueError, match="ambiguous.*codec"):
-        open4d.save(sequence(), tmp_path / "take.o4d")

@@ -20,6 +20,8 @@ def register(commands):
             command.add_argument("--profile")
         if name == "install":
             command.add_argument("--accept-license", action="store_true")
+            command.add_argument("--reinstall", action="store_true",
+                                 help="rebuild the backend even if it is already installed")
             command.add_argument("--jobs", type=int, default=2)
         if name == "attach":
             command.add_argument("root", type=Path)
@@ -35,7 +37,8 @@ def run(args):
             result = _manager.plan(args.name, profile=args.profile)
         elif args.backend_command == "install":
             result = _manager.install(args.name, profile=args.profile, store=args.store,
-                                      jobs=args.jobs, accept_license=args.accept_license)
+                                      jobs=args.jobs, accept_license=args.accept_license,
+                                      progress=sys.stderr, reinstall=args.reinstall)
         elif args.backend_command == "attach":
             tools = dict(value.split("=", 1) for value in args.tool)
             result = _manager.attach(args.name, args.root, python=args.python, tools=tools, store=args.store)
