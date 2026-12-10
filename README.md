@@ -130,9 +130,7 @@ open4d view ./data/wave.o4d
 ## Volumetric Video Streaming
 
 ### Try an example
-
-Start a Python session in each of two terminals on the same machine. The
-receiver uses the `player` extra to display the incoming frames.
+The `player` extra is required for streaming feature.
 
 **Terminal 1: Receiver.** Leave it running while you start the sender.
 
