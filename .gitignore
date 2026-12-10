@@ -36,6 +36,7 @@ htmlcov/
 
 # Renders and containers written by the example scripts
 /open4d-demo/
+/data/
 
 # Benchmark dashboard runtime data
 benchmark_app/data/
