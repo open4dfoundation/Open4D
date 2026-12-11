@@ -188,7 +188,7 @@ the server terminal to stop it.
 
 ### Live streaming
 
-**Terminal 1 — start the receiver.**
+**Terminal 1: Receiver.**
 
 ```python
 import open4d
@@ -200,7 +200,7 @@ with open4d.receive(port=47004) as receiver:
         print(f"Displayed {count} frames")
 ```
 
-**Terminal 2 — send the wave.** When Terminal 1 prints `Listening`, run:
+**Terminal 2: Sender.** When Terminal 1 prints `Listening`, run:
 
 ```python
 import time
