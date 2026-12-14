@@ -233,3 +233,126 @@ def test_missing_and_malformed_sources_have_readable_errors(tmp_path, capsys):
     error = capsys.readouterr().err
     assert "Could not decode" in error
     assert "Traceback" not in error
+
+
+def test_trim_writes_a_rebased_frame_folder(tmp_path, capsys):
+    source = write_demo(tmp_path / "demo", side=4, frames=30, fps=30)
+    output = tmp_path / "cut"
+    assert main(["trim", "-i", str(source), "-o", str(output), "-ss", "00:00.5", "-to", "0.8"]) == 0
+    assert "9 frames" in capsys.readouterr().out
+    manifest = json.loads((output / "open4d.sequence.json").read_text())
+    assert manifest["format"] == "ply"
+    assert [frame["index"] for frame in manifest["frames"]] == list(range(9))
+    assert manifest["frames"][0]["timestamp"] == 0
+    assert manifest["allow_nonmonotonic_timestamps"] is False
+
+    kept = tmp_path / "kept"
+    assert main(["trim", "-i", str(source), "-o", str(kept), "-ss", "0.5", "-t", "0.3",
+                 "--keep-timestamps"]) == 0
+    with load(kept) as sequence:
+        assert sequence[0].frame_index == 15
+        assert sequence.timestamps[0] == pytest.approx(0.5)
+
+
+def test_crop_to_o4d_defaults_to_npz_and_accepts_negative_box(tmp_path, capsys):
+    source = write_demo(tmp_path / "demo", side=6, frames=4, fps=30)
+    output = tmp_path / "box.o4d"
+    argv = ["crop", "-i", str(source), "-o", str(output), "--crop-bbox", "-0.5,-0.5,-1,0.5,0.5,1"]
+    assert main(argv) == 0
+    capsys.readouterr()
+    with load(output) as sequence:
+        assert len(sequence) == 4
+        assert sequence.topology.value == "fixed"
+        assert sequence[0].geometry.positions.min() >= -0.5
+    assert main(argv) == 1
+    assert "already exists" in capsys.readouterr().err
+    assert main([*argv, "-y"]) == 0
+    capsys.readouterr()
+
+    assert main(["probe", "-i", str(source), "--crop-bbox", "-0.5,-0.5,-1,0.5,0.5,1", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["kept"]["frame_count"] == 4
+    assert report["crop"]["shared"] > 0
+
+
+def test_crop_gaussian_o4d_needs_a_codec_output(tmp_path, capsys):
+    import open4d
+    with open4d.data.SyntheticGaussianSequence(cache_dir=tmp_path / "data").load() as source:
+        path = open4d.encode(source, tmp_path / "cloud.o4d", codec="npz")
+    box = "--crop-bbox=-10,-10,-10,10,10,10"
+    assert main(["crop", "-i", str(path), "-o", str(tmp_path / "out.o4d"), box, "-t", "0.2"]) == 0
+    capsys.readouterr()
+    with load(tmp_path / "out.o4d") as sequence:
+        assert sequence[0].geometry.representation.value == "gaussians"
+    assert main(["crop", "-i", str(path), "-o", str(tmp_path / "frames"), box]) == 1
+    assert ".o4d" in capsys.readouterr().err
+
+
+def test_edit_commands_reject_bad_inputs_and_outputs(tmp_path, capsys):
+    source = write_demo(tmp_path / "demo", side=4, frames=3, fps=30)
+    assert main(["crop", "-i", str(source), "-o", str(source), "--crop-bbox", "0,0,0,1,1,1", "-y"]) == 1
+    assert "replace the input" in capsys.readouterr().err
+    assert main(["crop", "-i", str(queen_o4d(tmp_path)), "-o", str(tmp_path / "q.o4d"),
+                 "--crop-bbox", "0,0,0,1,1,1"]) == 1
+    assert "trim, crop and probe take decoded frames" in capsys.readouterr().err
+    assert main(["trim", "-i", str(source), "-o", str(tmp_path / "x.o4d"), "--codec", "queen",
+                 "-ss", "0"]) == 1
+    assert "encodes native runs" in capsys.readouterr().err
+    for argv in (
+        ["trim", "-i", str(source), "-o", str(tmp_path / "t")],
+        ["crop", "-i", str(source), "-o", str(tmp_path / "c")],
+        ["trim", "-i", str(source), "-o", str(tmp_path / "t.ply"), "-ss", "0"],
+        ["trim", "-i", str(source), "-o", str(tmp_path / "t.usdc"), "-ss", "0"],
+        ["trim", "-i", str(source), "-o", str(tmp_path / "t.o4d"), "-ss", "0", "--output-format", "obj"],
+        ["trim", "-i", str(source), "-o", str(tmp_path / "t"), "-ss", "0", "--codec-option", "level=1"],
+    ):
+        with pytest.raises(SystemExit) as exit_info:
+            main(argv)
+        assert exit_info.value.code == 2
+    capsys.readouterr()
+
+
+def test_negative_crop_box_rewrite_leaves_options_alone():
+    from open4d._cli import _edit_argv
+
+    assert _edit_argv(["crop", "--crop-bbox", "-1,-2,-3,1,2,3"]) == ["crop", "--crop-bbox=-1,-2,-3,1,2,3"]
+    assert _edit_argv(["crop", "--crop-bbox", "--help"]) == ["crop", "--crop-bbox", "--help"]
+    assert _edit_argv(["crop", "--", "--crop-bbox", "-1"]) == ["crop", "--", "--crop-bbox", "-1"]
+    assert _edit_argv(["view", "--crop-bbox", "-1"]) == ["view", "--crop-bbox", "-1"]
+
+
+def test_edit_validates_selection_and_format_choice(tmp_path, capsys, monkeypatch):
+    source = write_demo(tmp_path / "demo", side=4, frames=3, fps=30)
+    loads = []
+    monkeypatch.setattr("open4d._cli.load", lambda *args, **kwargs: loads.append(args))
+    for flags in (["-ss", "2", "-to", "1"], ["-ss", "x"], ["--crop-bbox", "1,0,0,0,1,1"]):
+        assert main(["trim", "-i", str(source), "-o", str(tmp_path / "out"), "-t", "1", *flags]
+                    if flags[0] == "--crop-bbox" else
+                    ["trim", "-i", str(source), "-o", str(tmp_path / "out"), *flags]) == 1
+    assert loads == []
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exit_info:
+        main(["trim", "-i", str(source), "-o", str(tmp_path / "out"), "-ss", "0", "--crop-per-frame"])
+    assert exit_info.value.code == 2
+
+
+def test_folder_format_ignores_a_source_format_that_cannot_hold_the_frame():
+    import argparse
+    from open4d import MemoryFrameProvider, Sequence, TriangleMesh
+    from open4d._cli import _folder_format
+
+    mesh = TriangleMesh(positions=[[0.0, 0, 0], [1, 0, 0], [0, 1, 0]], triangles=[[0, 1, 2]],
+                        texture_coordinates=[[0.0, 0], [1, 0], [0, 1]])
+    sequence = Sequence(MemoryFrameProvider([], metadata={"format": ".ply"}))
+    assert _folder_format(argparse.Namespace(output_format=None), sequence, mesh) == "obj"
+
+
+def test_overwrite_guard_compares_file_identity(tmp_path, capsys):
+    source = write_demo(tmp_path / "Capture", side=4, frames=3, fps=30)
+    alias = tmp_path / "capture"
+    if not alias.exists():
+        pytest.skip("needs a case-insensitive file system")
+    assert main(["trim", "-i", str(source), "-o", str(alias), "-ss", "0.03", "-y"]) == 1
+    assert "replace the input" in capsys.readouterr().err
+    with load(source) as sequence:
+        assert len(sequence) == 3

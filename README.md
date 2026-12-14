@@ -127,6 +127,49 @@ open4d view ./data/wave.o4d
 ```
 
 
+### Trim and crop
+
+`open4d.trim` cuts a sequence by time and `open4d.crop` keeps the geometry
+inside a 3D box. Both run before any codec and return a lazy sequence:
+
+```python
+with open4d.load("capture", fps=30) as sequence:
+    clip = open4d.trim(sequence, "00:05", "00:10")      # or start=5, duration=5
+    clip = open4d.crop(clip, (-0.5, -0.5, 0, 0.5, 0.5, 2))
+    open4d.encode(clip, "clip.o4d", codec="npz")
+```
+
+The same with the command line, using ffmpeg-style flags:
+
+```bash
+open4d trim -i capture -o clip -ss 00:05 -to 00:10
+open4d crop -i capture -o clip.o4d --crop-bbox -0.5,-0.5,0,0.5,0.5,2 -t 5
+open4d probe -i capture -ss 5 -t 5 --crop-bbox -0.5,-0.5,0,0.5,0.5,2
+```
+
+- Time is measured from the first frame. Frames with `start <= t < end` are
+  kept. Times are seconds or `[HH:]MM:SS[.frac]`, with `ms` and `us` suffixes
+  accepted on plain seconds. `-t` sets the duration and wins over `-to`.
+- The box is inclusive. Mesh triangles are kept whole when all three vertices
+  are inside, without clipping. Point positions and Gaussian centres are kept
+  when inside. Vertex, face and corner fields follow the kept geometry.
+  Texture images are not changed.
+- For a tracked mesh, where every frame has the same triangles, crop keeps
+  the triangles that are inside on every frame, so the output stays tracked.
+  It warns when this drops triangles that are inside on some frames.
+  `per_frame=True` (`--crop-per-frame`) crops each frame separately instead.
+- The Python functions keep frame indices and timestamps. The commands write
+  output numbered from frame 0 at time 0, unless `--keep-timestamps` is
+  given. A `.o4d` output defaults to the lossless `npz` codec. Pass
+  `--codec` and `--codec-option KEY=VALUE` to select and configure another
+  codec.
+- The result can be encoded by the core codecs (`npz`, `raw`, `deflate`,
+  `bzip2`, `lzma`, `rle`) and by the mesh research codecs (V-DMC, Faster
+  V-DMC, TVMC, TSMC, KLT, N4MC, QNDF), subject to each codec's own input
+  limits. QUEEN, 3DGStream, ReRF and Vega encode native training runs, so
+  they cannot take an edited sequence. Native runs and neural frames cannot
+  be trimmed or cropped either.
+
 ## Volumetric Video Streaming
 
 ### Try an example
