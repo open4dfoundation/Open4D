@@ -38,6 +38,7 @@ from .codecs import available_codecs, decode_sequence as decode, encode_sequence
 from .transport import receive, send
 from .gaussians import GaussianSplats, GaussianRun, NeuralGaussianFrame, load_gaussians
 from .metrics import compare_meshes, compare_sequences
+from .edit import crop, trim
 from .visualization import Visualizer, visualize
 from .native import NativeSequence, NeuralFieldFrame, import_native
 from .orbit import OrbitCamera, OrbitScene, load_orbit
@@ -88,6 +89,7 @@ __all__ = [
     "encode",
     "migrate_legacy",
     "compare_meshes",
+    "crop",
     "compare_sequences",
     "dtypes",
     "load",
@@ -99,6 +101,7 @@ __all__ = [
     "stream",
     "save",
     "send",
+    "trim",
     "unload",
     "visualize",
 ]
