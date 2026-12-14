@@ -14,6 +14,7 @@ tracker with the whole loop on the GPU.
         frame["transforms"]  # (2000, 3, 4) float32 [R | t] from the previous frame; None for frame 0
 
     centers, transforms = arapcuda.track(meshes)   # whole sequence at once
+    better = arapcuda.improve(meshes, centers)     # global optimisation afterwards
 
 Meshes should be closed (watertight): the volume is found by ray parity.
 """
@@ -22,7 +23,7 @@ import numpy as _np
 from . import _core
 from ._core import device_count
 
-__all__ = ["Tracker", "track", "device_count", "read_obj", "write_xyz", "write_transforms"]
+__all__ = ["Tracker", "track", "improve", "device_count", "read_obj", "write_xyz", "write_transforms"]
 
 
 class Tracker:
@@ -75,6 +76,36 @@ def track(meshes, **options):
         else:
             transforms.append(frame["transforms"])
     return _np.stack(centers), _np.stack(transforms)
+
+
+def improve(meshes, centers, **options):
+    """Global optimisation of a tracked sequence (the C# tracker's improvement mode;
+    Dvorak et al., "Global optimisation for improved volume tracking of time-varying
+    meshes", ICCS 2023).
+
+    meshes: the sequence's (vertices, triangles) pairs; centers: (F, N, 3) from track().
+    Each round removes the filter_count most irregular centers (those that jump between
+    parts) and then moves all frames together to lower a whole-sequence energy: even
+    spread (Lloyd) plus rigid motion relative to both the previous and the next frame.
+
+    Options (defaults are the authors' improvement settings):
+      filter_count=5, rounds=1, max_iterations=30
+      smooth_sigma=0.125       spatial distance at which the initial affinity falls to 1/2
+      smooth_sigma2=0.03       transform difference at which the motion affinity falls to 1/2
+      apply_lloyd=0.5, apply_smooth=1, arap_cutoff=0.001, first_frame_fixed=False
+      grid_resolution=512, device=0
+
+    Returns a dict: centers (F, M, 3) and transforms (F, M, 3, 4) of the M = N - rounds *
+    filter_count remaining centers, kept (M,) their indices in the input, rounds (a list
+    with each round's removed indices, energy history, step sizes and time), seconds.
+    """
+    params = _core.ImproveParams()
+    for name, value in options.items():
+        if name.startswith("_") or not hasattr(params, name):
+            raise TypeError(f"unknown option {name!r}")
+        setattr(params, name, value)
+    meshes = [(_np.asarray(v, _np.float32), _np.asarray(f, _np.int32)) for v, f in meshes]
+    return _core.improve(meshes, _np.asarray(centers, _np.float32), params)
 
 
 def read_obj(path):

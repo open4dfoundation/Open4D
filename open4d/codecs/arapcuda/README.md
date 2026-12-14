@@ -26,6 +26,8 @@ for vertices, triangles in meshes:          # numpy (V, 3) and (T, 3)
 
 `arapcuda.track(meshes)` tracks the whole sequence at once and returns arrays of shape (F, N, 3) and (F, N, 3, 4).
 
+After tracking, `arapcuda.improve(meshes, centers)` runs the global optimisation of Dvořák et al. (ICCS 2023; the C# tracker's improvement mode): it removes the most irregular centers and optimises all frames together. It returns the remaining centers and transforms, which input centers were kept, and each round's removed centers and energy history. Defaults are the authors' settings (`filter_count=5`, `rounds=1`, `max_iterations=30`, `smooth_sigma2=0.03`, `apply_lloyd=0.5`).
+
 See [examples/track_obj_folder.py](examples/track_obj_folder.py) for a complete script.
 
 From the command line, this writes `centers_XXX.xyz` and `transforms_XXX.txt` for each frame:
