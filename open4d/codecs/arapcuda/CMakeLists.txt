@@ -16,7 +16,7 @@ find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
 find_package(pybind11 CONFIG REQUIRED)
 
 pybind11_add_module(_core python/bindings.cpp
-  src/voxelize.cu src/nearest.cu src/tracker.cu)
+  src/voxelize.cu src/nearest.cu src/tracker.cu src/improve.cu)
 target_include_directories(_core PRIVATE src)
 # IEEE float/double without FMA contraction on device and host, so the
 # voxelization is bit-identical to the C# reference.
